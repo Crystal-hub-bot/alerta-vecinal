@@ -2,12 +2,12 @@ package com.example.alertavecinal.presentation.feed
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.alertavecinal.domain.model.IncidentCategory
 import com.example.alertavecinal.domain.repository.AuthRepository
 import com.example.alertavecinal.domain.repository.IncidentRepository
 import com.example.alertavecinal.domain.repository.PreferencesRepository
 import com.example.alertavecinal.domain.usecase.GetNearbyIncidentsUseCase
 import com.example.alertavecinal.domain.usecase.ToggleVoteUseCase
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class IncidentsViewModel(
     private val getNearbyIncidentsUseCase: GetNearbyIncidentsUseCase,
     private val toggleVoteUseCase: ToggleVoteUseCase,
@@ -24,70 +25,46 @@ class IncidentsViewModel(
     private val authRepository: AuthRepository
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(IncidentsUiState(isLoading = true))
+    private val _centerLocation = MutableStateFlow(17.0654 to -96.7236)
+
+    private val _uiState = MutableStateFlow(IncidentsUiState())
     val uiState: StateFlow<IncidentsUiState> = _uiState.asStateFlow()
 
-    private val selectedCategoryFilter = MutableStateFlow<IncidentCategory?>(null)
-    private val centerCoords = MutableStateFlow(Pair(17.0654, -96.7236))
-
     init {
-        observeIncidents()
-    }
-
-    fun updateCenterLocation(centerLat: Double, centerLng: Double) {
-        centerCoords.value = Pair(centerLat, centerLng)
-    }
-
-    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    private fun observeIncidents() {
         viewModelScope.launch {
             combine(
-                preferencesRepository.userPreferences,
-                selectedCategoryFilter,
-                centerCoords
-            ) { prefs, categoryFilter, coords ->
-                Triple(prefs, categoryFilter, coords)
-            }.flatMapLatest { (prefs, categoryFilter, coords) ->
+                _centerLocation,
+                preferencesRepository.userPreferences
+            ) { location, prefs ->
+                Triple(location, prefs.searchRadiusKm, prefs.visibleCategories)
+            }.flatMapLatest { (location, radiusKm, categories) ->
                 getNearbyIncidentsUseCase(
-                    centerLat = coords.first,
-                    centerLng = coords.second,
-                    radiusKm = prefs.searchRadiusKm,
-                    visibleCategories = prefs.visibleCategories
-                ).mapLatestReports { list ->
-                    val filtered = if (categoryFilter == null) {
-                        list
-                    } else {
-                        list.filter { it.category == categoryFilter }
-                    }
-                    _uiState.update {
-                        it.copy(
-                            isLoading = false,
-                            incidents = filtered,
-                            selectedCategory = categoryFilter,
-                            searchRadiusKm = prefs.searchRadiusKm,
-                            errorMessage = null
-                        )
-                    }
+                    centerLat = location.first,
+                    centerLng = location.second,
+                    radiusKm = radiusKm,
+                    visibleCategories = categories
+                )
+            }.collect { list ->
+                _uiState.update {
+                    it.copy(
+                        incidents = list,
+                        isLoading = false
+                    )
                 }
-            }.collect {}
+            }
         }
-    }
 
-    private fun <T> kotlinx.coroutines.flow.Flow<T>.mapLatestReports(
-        action: suspend (T) -> Unit
-    ): kotlinx.coroutines.flow.Flow<Unit> = kotlinx.coroutines.flow.flow {
-        collect { value ->
-            action(value)
-            emit(Unit)
+        viewModelScope.launch {
+            authRepository.currentUserId.collect { uid ->
+                _uiState.update { it.copy(currentUserId = uid) }
+            }
         }
+
+        syncReports()
     }
 
-    fun onSelectCategory(category: IncidentCategory?) {
-        selectedCategoryFilter.value = category
-    }
-
-    fun onVoteClick(incidentId: String) {
-        val userId = authRepository.getCurrentUserIdOrNull() ?: "vecino_invitado"
+    fun onToggleVote(incidentId: String) {
+        val userId = authRepository.getCurrentUserIdOrNull().orEmpty()
         viewModelScope.launch {
             toggleVoteUseCase(incidentId = incidentId, userId = userId)
                 .onFailure { err ->
@@ -98,21 +75,25 @@ class IncidentsViewModel(
         }
     }
 
-    fun syncNow() {
+    fun syncReports() {
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true) }
+            _uiState.update { it.copy(isSyncing = true, errorMessage = null) }
             incidentRepository.syncPendingReports()
+                .onSuccess {
+                    _uiState.update { it.copy(isSyncing = false) }
+                }
                 .onFailure { err ->
                     _uiState.update {
                         it.copy(
-                            isLoading = false,
-                            errorMessage = err.message ?: "Error al sincronizar"
+                            isSyncing = false,
+                            errorMessage = err.message ?: "Error al sincronizar reportes"
                         )
                     }
                 }
-                .onSuccess {
-                    _uiState.update { it.copy(isLoading = false) }
-                }
         }
+    }
+
+    fun clearError() {
+        _uiState.update { it.copy(errorMessage = null) }
     }
 }
