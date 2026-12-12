@@ -21,35 +21,35 @@ El proyecto implementa **Clean Architecture** combinada con el patrón **MVVM** 
 ```mermaid
 flowchart TD
     subgraph Presentation["Capa de Presentación (Jetpack Compose + MVVM)"]
-        UI[IncidentsScreen / CreateReportScreen / LoginScreen / PreferencesScreen]
-        VM[ViewModels + StateFlow UiState]
+        UI["IncidentsScreen / CreateReportScreen / LoginScreen / PreferencesScreen"]
+        VM["ViewModels + StateFlow UiState"]
         UI <--> VM
     end
 
     subgraph Domain["Capa de Dominio (Kotlin Puro)"]
-        UC[UseCases: CreateReport / GetNearbyIncidents / ToggleVote]
-        REPO_INT[Interfaces de Repositorio]
-        MODEL[Modelos: IncidentReport / UserPreferences]
+        UC["UseCases: CreateReport / GetNearbyIncidents / ToggleVote"]
+        REPO_INT["Interfaces de Repositorio"]
+        MODEL["Modelos: IncidentReport / UserPreferences"]
         UC --> REPO_INT
         UC --> MODEL
     end
 
     subgraph Data["Capa de Datos (Offline-First)"]
-        REPO_IMPL[Implementaciones de Repositorio]
-        ROOM[(Room SQLite: AlertaVecinalDatabase)]
-        DS[(Preferences DataStore)]
-        FB[(Firebase: Auth + Cloud Firestore + Storage)]
+        REPO_IMPL["Implementaciones de Repositorio"]
+        ROOM[("Room SQLite: AlertaVecinalDatabase")]
+        DS[("Preferences DataStore")]
+        FB[("Firebase: Auth + Cloud Firestore + Storage")]
         REPO_IMPL --> ROOM
         REPO_IMPL --> DS
         REPO_IMPL --> FB
     end
 
-    DI[Koin DI Modules] -.-> Presentation
+    DI["Koin DI Modules"] -.-> Presentation
     DI -.-> Domain
     DI -.-> Data
 
     VM --> UC
-    REPO_INT <|.. REPO_IMPL
+    REPO_IMPL -.-> REPO_INT
 ```
 
 ---
